@@ -9,7 +9,7 @@ from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.svm import SVC
-from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score, accuracy_score
+from sklearn.metrics import accuracy_score, precision_score, recall_score
 
 ```
 
@@ -321,20 +321,146 @@ print("Top-5 Jaccard:",shared/combined)
 
 ```python
 X_train_raw = pd.read_csv(folder + "X_train_raw.csv")
-features =
+features = list(X_train_raw.columns)
+
+base_lr = mean_squared_error(y_test, lr_prob_test)
+base_lin = mean_squared_error(y_test, lin_score_test)
+base_dt = mean_squared_error(y_test, dt_prob_test)
+base_rf = mean_squared_error(y_test, rf_prob_test)
+base_svm = mean_squared_error(y_test, svm_prob_test)
+
+names = []
+inc_lr = []
+inc_lin = []
+inc_dt = []
+inc_rf = []
+inc_svm = []
+
+for feature in features:
+
+    cols_to_drop = []
+    for col in X_train_enc.columns:
+        if col == feature or col.startswith(feature + "_"):
+            cols_to_drop.append(col)
+
+    Xtr_enc = X_train_enc.drop(columns=cols_to_drop)
+    Xte_enc = X_test_enc.drop(columns=cols_to_drop)
+    Xtr_sc = X_train_scaled.drop(columns=cols_to_drop)
+    Xte_sc = X_test_scaled.drop(columns=cols_to_drop)
+
+    model_lr = LogisticRegression(C=np.inf, max_iter=1000)
+    model_lr.fit(Xtr_sc, y_train)
+    prob = model_lr.predict_proba(Xte_sc)[:, 1]
+    inc_lr.append(mean_squared_error(y_test, prob) - base_lr)
+
+    model_lin = LinearRegression()
+    model_lin.fit(Xtr_sc, y_train)
+    pred = model_lin.predict(Xte_sc)
+    inc_lin.append(mean_squared_error(y_test, pred) - base_lin)
+
+    model_dt = DecisionTreeClassifier(max_depth=5, random_state=42)
+    model_dt.fit(Xtr_enc, y_train)
+    prob = model_dt.predict_proba(Xte_enc)[:, 1]
+    inc_dt.append(mean_squared_error(y_test, prob) - base_dt)
+
+    model_rf = RandomForestClassifier(n_estimators=200, random_state=42)
+    model_rf.fit(Xtr_enc, y_train)
+    prob = model_rf.predict_proba(Xte_enc)[:, 1]
+    inc_rf.append(mean_squared_error(y_test, prob) - base_rf)
+
+    model_svm = SVC(kernel="rbf", probability=True, random_state=42)
+    model_svm.fit(Xtr_sc, y_train)
+    prob = model_svm.predict_proba(Xte_sc)[:, 1]
+    inc_svm.append(mean_squared_error(y_test, prob) - base_svm)
+
+    names.append(feature)
+
+drop_imp_all = pd.DataFrame({
+    "feature": names,
+    "logistic": inc_lr,
+    "linear": inc_lin,
+    "tree": inc_dt,
+    "forest": inc_rf,
+    "svm": inc_svm
+})
+
+print(drop_imp_all.round(4))
 ```
 
 ```python
-drop_imp.to_csv("../../results/german_credit/drop_one_importance.csv")
+drop_imp_all = drop_imp_all.set_index("feature")
+print(drop_imp_all.round(4))
 ```
 
 ```python
-plot_data = drop_imp.sort_values("logistic_increase")
+spearman = drop_imp_all.corr(method="spearman")
+print(spearman.round(2))
+```
 
-plot_data.plot(kind="barh", figsize=(8, 8))
+```python
+models = ["logistic", "linear", "tree", "forest", "svm"]
+
+top5 = {}
+for m in models:
+    sorted_m = drop_imp_all.sort_values(m, ascending=False)
+    top5[m] = list(sorted_m.index[:5])
+    print(m, top5[m])
+
+jaccard = pd.DataFrame(index=models, columns=models, dtype=float)
+
+for a in models:
+    for b in models:
+        shared = 0
+        for feature in top5[a]:
+            if feature in top5[b]:
+                shared = shared+1
+        combined = 5+5-shared
+        jaccard.loc[a, b] = shared/combined
+
+print(jaccard.round(2))
+```
+
+```python
+drop_imp_all.to_csv("../../results/german_credit/drop_one_importance.csv")
+spearman.to_csv("../../results/german_credit/spearman_all_models.csv")
+jaccard.to_csv("../../results/german_credit/jaccard_all_models.csv")
+
+plot_data = drop_imp_all.sort_values("logistic")
+
+plot_data.plot(kind="barh", figsize=(10, 9))
 plt.title("Increase in test MSE when a feature is removed")
 plt.xlabel("MSE increase")
 plt.tight_layout()
 plt.savefig("../../results/german_credit/drop_one_importance.png", dpi=200)
 plt.show()
+```
+
+```python
+names = ["logistic", "linear", "tree", "forest", "svm"]
+
+y_prob_test = [lr_prob_test, lin_score_test, dt_prob_test, rf_prob_test, svm_prob_test]
+y_class_train = [lr_class_train, lin_class_train, dt_class_train, rf_class_train, svm_class_train]
+y_class_test = [lr_class_test, lin_class_test, dt_class_test, rf_class_test, svm_class_test]
+
+rows = []
+
+for i in range(5):
+    mse = mean_squared_error(y_test, y_prob_test[i])
+    row = {
+        "model": names[i],
+        "accuracy": round(accuracy_score(y_test, y_class_test[i]), 3),
+        "precision": round(precision_score(y_test, y_class_test[i]), 3),
+        "recall": round(recall_score(y_test, y_class_test[i]), 3),
+        "test_F1": round(f1_score(y_test, y_class_test[i]), 3),
+        "train_F1": round(f1_score(y_train, y_class_train[i]), 3),
+        "RMSE": round(mse ** 0.5, 4),
+        "MAE": round(mean_absolute_error(y_test, y_prob_test[i]), 4),
+        "R2": round(r2_score(y_test, y_prob_test[i]), 3),
+    }
+    rows.append(row)
+
+perf = pd.DataFrame(rows)
+print(perf)
+
+perf.to_csv("../../results/german_credit/model_performance.csv", index=False)
 ```

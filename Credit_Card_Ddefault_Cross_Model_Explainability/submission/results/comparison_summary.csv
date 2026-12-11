@@ -1,0 +1,3 @@
+dataset,n_features,avg_spearman,avg_top3_jaccard
+German Credit,20,0.482,0.35
+Give Me Some Credit,10,0.644,0.8
